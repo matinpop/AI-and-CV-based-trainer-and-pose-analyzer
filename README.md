@@ -1,128 +1,120 @@
 # AI & Computer Vision Fitness Trainer and Pose Analyser
 
-A modular, real-time Python web application combining **Computer Vision (MediaPipe Pose + OpenCV)** and **Machine Learning (`scikit-learn` classifiers & regressors)** for automated exercise recognition, repetition counting, biomechanical form accuracy scoring, and dynamic target muscle load estimation.
+Real-time dual-camera Python web application combining **Computer Vision (MediaPipe Pose + OpenCV)** and **Machine Learning (`scikit-learn`)** for automated exercise classification, repetition counting, form accuracy scoring, optimal skeleton comparison, and muscle load estimation.
+
+**Course:** SEN 4015 — Advanced Python Programming  
+**Instructor:** Sama Habibi  
+**Team:** Matin Zandi (`2478378`), Berk Can Ehlizoglu (`2201754`)
 
 ---
 
-## 1. System Architecture & CV + AI/ML Pipeline
+## Key Features
+
+- **Dual-Camera Multi-View Fusion:** Combines the laptop Front webcam (symmetry & knee valgus) with an auto-discovered Android **IP Webcam** Side stream (sagittal depth & plank alignment) via a zero-lag socket-draining MJPEG reader, with automatic single-camera fallback.
+- **6-Class Exercise Recognition:** Automatically detects `Relaxed`, `Squat`, `Push-up`, `Bicep Curl`, `Shoulder Press`, and `Chest Press` using batched 3-view soft voting (`RandomForestClassifier`), 2-category posture gating (standing vs. lying), horizontal forearm/vertical-motion separation for Push-up vs. Chest Press, and a 5-second physical stillness guard.
+- **Form Accuracy & 8-Muscle Load Estimation:** Evaluates continuous form quality (`GradientBoostingRegressor` blended with live skeleton similarity) and estimates simultaneous activation (`0%–100%`) across 8 muscle groups (`Quadriceps`, `Glutes`, `Core`, `Chest`, `Triceps`, `Biceps`, `Shoulders`, `Lower Back`) with anatomical icons.
+- **Live vs. Optimal Skeleton & Similarity Rate:** Side-by-side pure-black canvases comparing the user's live skeleton against a phase-synchronized optimal reference skeleton, with a human-tolerant `Similarity Rate (%)` and automatic 6-second viewpoint sliding (`Side View` ↔ `Front View`).
+- **Repetition Counter & Completed Sets Table:** Hysteresis `START → PEAK → START` rep counting with exercise icons and an automatic **Completed Exercises Total** table that logs sets and total reps once each set finishes.
+- **Live Coaching Tips:** Full-width top notification banner (`Tip:`) with an 8-second anti-spam cooldown and clickable YouTube proper-form tutorial links.
+- **Offline Dataset Recording & Retraining:** Built-in dual-camera `.npz` recorder (`record_dataset.py`) and hybrid synthetic + real retraining script (`train_offline.py`).
+
+---
+
+## System Pipeline
 
 ```text
-Live Webcam / Video Frame (OpenCV)
-        │
-        ▼
-[1. Computer Vision Layer — cv/pose_tracker.py]
-  • MediaPipe Pose (33 anatomical landmarks in normalized 2.5D coordinates)
-  • Temporal moving-average smoothing across recent frames
-  • Real-time skeleton rendering + numeric joint index IDs (0, 11–16, 19–20, 23–32)
-        │
-        ▼
-[2. Biomechanical Feature Engineering — cv/kinematics.py]
-  • 20 scale- and viewpoint-invariant pose & motion features:
-    - Bilateral & visibility-weighted joint angles (knee, hip, elbow, shoulder)
-    - Postural alignment (torso inclination from vertical, whole-body linearity)
-    - Relative limb extension ratios & spatial posture ratios
-    - Frontal medial knee valgus, bilateral asymmetry, upper-arm/elbow drift
-    - Smoothed angular velocities, rolling 1.45s range-of-motion (ROM), and motion jerk
-        │
-        ├──────────────────────────────────────────────────────┐
-        ▼                                                      ▼
-[3. AI / Machine Learning Layer — ai/models.py]      [4. Hysteresis State Machine — core/rep_counter.py]
-  • Model 1: RandomForestClassifier                    • Per-exercise angle hysteresis:
-    -> Classifies Relaxed, Squat, Push-up, Bicep Curl    START (extended) -> PEAK (flexed) -> START
-    -> Outputs calibrated class probabilities (EMA)    • Dwell-frame & min-interval debounce protection
-  • Model 2: GradientBoostingRegressor
-    -> Predicts continuous Form Accuracy (0%–100%)
-       from alignment deviations & movement smoothness
-  • Model 3: Multi-Output RandomForestRegressor
-    -> Simultaneously predicts activation/load (0%–100%)
-       across 8 muscle groups, modeling compensatory shifts
-        │                                                      │
-        └──────────────────────────┬───────────────────────────┘
-                                   ▼
-[5. FastAPI Streaming Backend — app.py & Single-Screen UI — static/]
-  • GET /video_feed   -> Multipart MJPEG skeleton & numbered-joint stream
-  • WS  /ws/telemetry -> Real-time JSON telemetry (~18 Hz) + SSE (/events) fallback
+Front Webcam (Laptop) ──► PoseTracker (33 landmarks) ──┐
+                                                       ├──► MultiViewKinematicsEngine (20D features)
+Side IP Webcam (Phone) ─► PoseTracker (33 landmarks) ──┘              │
+                                                                      ├──► FitnessAIAnalyzer (RF + GBR + Multi-RF)
+                                                                      ├──► SkeletonComparisonEngine (Optimal Ref + Similarity %)
+                                                                      └──► RepetitionCounter (Hysteresis + Completed Sets)
+                                                                                              │
+                                                                                              ▼
+                                                            FastAPI (/video_feed, /video_feed_side, /ws/telemetry)
+                                                                          └──► Single-Screen 3-Column Web UI (static/)
 ```
-
-### How Computer Vision and AI/ML Work Together
-1. **Landmark Extraction & Temporal Smoothing (`cv/pose_tracker.py`):** OpenCV captures live frames and passes them to MediaPipe Pose (`PoseLandmarker` Tasks API with automatic legacy `mp.solutions.pose` compatibility). A rolling moving-average filter smooths `(x, y, z, visibility)` trajectories before rendering anti-aliased skeletal connections and numeric joint index badges (`11`, `12`, `13`, `14`, `15`, `16`, `23`, `24`, `25`, `26`, `27`, `28`, etc.) directly onto the video stream.
-2. **Kinematic Feature Extraction (`cv/kinematics.py`):** Rather than relying on brittle pixel coordinates or hardcoded `if/else` rules, `KinematicsEngine` transforms the smoothed landmarks into a **20-dimensional scale-invariant biomechanical feature vector** encompassing joint flexion angles, relative limb extension ratios, trunk inclination, body linearity, medial knee valgus, elbow drift, angular velocities, rolling range-of-motion windows, and angular acceleration variability (jerk).
-3. **Three-Stage `scikit-learn` Inference (`ai/models.py`):**
-   - **Exercise & `Relaxed` State Classifier (`StandardScaler` + `RandomForestClassifier` + Biomechanical Feasibility Gating):** Distinguishes `Relaxed` from `Squat`, `Push-up`, `Bicep Curl`, `Shoulder Press` (standing overhead press), and `Chest Press` (supine press) using instantaneous posture, rolling temporal motion features, and soft posture/active-joint feasibility gating.
-   - **Form Accuracy Regressor (`StandardScaler` + `GradientBoostingRegressor`):** Evaluates active exercise execution (`0%–100%`) against optimal biomechanical envelopes (penalizing forward trunk collapse and medial knee valgus in squats, lumbar hip sag in push-ups, and torso/anterior-deltoid momentum swinging in bicep curls). Reports `N/A` (`0%` bar) during `Relaxed` state.
-   - **Target Muscle Load Estimator (`StandardScaler` + Multi-Output `RandomForestRegressor`):** Predicts simultaneous activation (`0%–100%`) across **8 muscle groups** (`Quadriceps`, `Glutes`, `Core`, `Chest`, `Triceps`, `Biceps`, `Shoulders`, `Lower Back`) conditioned on class probabilities, kinematic depth/contraction phase, and predicted form score—capturing realistic compensatory load shifts (e.g., surging `Lower Back` load during forward-leaning squats or sagging push-ups, and surging `Shoulders`/`Lower Back` load during swinging curls).
-4. **Reproducible Model Artifacts:** On first launch, if `ai/artifacts/fitness_ai_bundle.pkl` is not present, `ai/models.py` synthesizes `6,720` multi-frame 3D forward-kinematic pose samples (`cv/biomechanics_sim.py`), trains all three pipelines with fixed `random_state=42`, logs held-out test metrics (`Classifier Accuracy ≈ 100%`, `Form R² ≈ 0.985`, `Muscle Load R² ≈ 0.996`), and persists the `.pkl` artifact via `joblib`.
 
 ---
 
-## 2. Project Structure
+## Trained Model Summary (`v2.3.0`)
+
+| Metric | Value |
+| :--- | :--- |
+| Training Data | `15,095` real dual-camera frames + `10,080` synthetic 3D frames |
+| Real Hold-Out Classification Accuracy | `100.0%` (6 classes) |
+| Form Accuracy Regressor (`GradientBoostingRegressor`) | `R² = 0.9873` (`MAE = 1.47%`) |
+| 8-Muscle Load Regressor (`RandomForestRegressor`) | `R² = 0.9951` (`MAE = 0.98%`) |
+
+---
+
+## Project Structure
 
 ```text
 .
-├── app.py                     # FastAPI server, MJPEG /video_feed, WebSocket /ws/telemetry & SSE /events
+├── app.py                        # FastAPI server, 3-thread VisionAIPipeline, MJPEG/WS/SSE & form tips
+├── record_dataset.py             # Interactive dual-camera .npz dataset recorder
+├── train_offline.py              # Hybrid real + synthetic model retraining script
+├── SEN4015_Project_Report.pdf    # Formal term project technical report
+├── requirements.txt              # Python dependencies
 ├── cv/
-│   ├── pose_tracker.py        # MediaPipe Pose extraction, smoothing, skeleton & joint ID numbering
-│   ├── kinematics.py          # 20D joint angle, limb ratio, alignment & motion-feature calculations
-│   └── biomechanics_sim.py    # 3D forward-kinematics synthesizer (ML training + headless camera fallback)
+│   ├── camera_discovery.py       # ARP + LAN IP Webcam discovery & zero-lag MJPEG reader
+│   ├── pose_tracker.py           # MediaPipe PoseLandmarker wrappers (Front, Side, Studio fallback)
+│   ├── kinematics.py             # 20D scale-invariant feature engine & multi-view fusion
+│   ├── biomechanics_sim.py       # 3D forward-kinematics pose synthesizer (6 classes)
+│   ├── skeleton_compare.py       # Phase-synced optimal reference skeleton & Similarity Rate
+│   └── models/                   # MediaPipe pose_landmarker_lite.task
 ├── ai/
-│   ├── models.py              # scikit-learn training, .pkl persistence & real-time EMA inference
-│   └── artifacts/             # Saved scikit-learn model bundle (fitness_ai_bundle.pkl)
+│   ├── models.py                 # 3-stage scikit-learn inference, gating & 5s stillness guard
+│   └── artifacts/                # Pre-trained fitness_ai_bundle.pkl
 ├── core/
-│   └── rep_counter.py         # Debounced START -> PEAK -> START hysteresis repetition state machine
-├── static/
-│   ├── index.html             # Clutter-free 2-column single-screen UI
-│   ├── style.css              # Clinical biomechanics Vanilla CSS design system
-│   └── app.js                 # Real-time WebSocket/SSE telemetry client & horizontal muscle bars
-├── requirements.txt           # Python dependencies
-└── README.md                  # Documentation & pipeline architecture
+│   └── rep_counter.py            # Hysteresis rep counter & finished-set session accumulator
+├── data/recorded/                # Labeled dual-camera .npz workout clips
+└── static/
+    ├── index.html                # Single-screen 3-column dashboard & circular iris intro
+    ├── style.css                 # Clinical light UI, skeleton slide & top Tip banner styles
+    ├── app.js                    # WebSocket/SSE telemetry client & HiDPI skeleton renderer
+    ├── bg-fitness-hd.jpg         # High-resolution intro splash artwork
+    └── icons/                    # Exercise silhouettes & anatomical muscle PNG icons
 ```
 
 ---
 
-## 3. Setup & Running the Application
+## Quick Start
 
-### Prerequisites
-- Python 3.10+
-- A webcam (optional: if running on a headless machine without `/dev/video0`, the backend automatically runs its real-time biomechanical motion-capture studio stream through the exact same smoothing, joint-numbering, kinematics, ML inference, and rep-counting pipeline).
+### 1. Setup (Python 3.10–3.12)
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
 
-### Installation
+**Linux / macOS:**
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-### Start the Server
-```bash
 python app.py
 ```
-*(Or equivalently: `uvicorn app:app --host 0.0.0.0 --port 8000`)*
 
-Open **`http://localhost:8000`** in your web browser.
+Open **`http://127.0.0.1:8000`** in your browser.
 
-### Optional Environment Variables
-- `VIDEO_SOURCE`: Primary Front View camera index (default `"0"`, laptop webcam) or path to a workout video file.
-- `SECOND_CAMERA`: Optional Side View camera override for Dual-Camera Multi-View Fusion:
-  - Unset / `"auto"` (default): Auto-discovers an Android phone running **IP Webcam** on port `8080` across the local Wi-Fi subnet (`http://<phone-ip>:8080/video`), automatically falling back to single-camera mode if no phone is connected and hot-plugging seamlessly once the stream starts.
-  - Explicit URL or IP: e.g. `SECOND_CAMERA=http://192.168.1.42:8080/video` or `SECOND_CAMERA=192.168.1.42`.
-  - Secondary USB webcam index or video file: e.g. `SECOND_CAMERA=1` or `SECOND_CAMERA=side_view.mp4`.
-  - Disable dual-camera probing: `SECOND_CAMERA=off`.
-- `FITNESS_SIMULATE=1`: Force the built-in 3D biomechanical studio workout cycle (simulates synchronized Front + Side dual-view fusion by default; set `SIMULATE_DUAL_CAMERA=0` for single-view simulation).
-- `PORT`: HTTP port (default `8000`).
+### 2. Optional Environment Variables
+- `VIDEO_SOURCE`: Front camera index (default `"0"`) or video file path.
+- `SECOND_CAMERA`: `"auto"` (default LAN Android IP Webcam discovery on port `8080`), explicit URL (`http://<ip>:8080/video`), webcam index, or `"off"`.
+- `SECOND_CAMERA_ROTATE`: Manual rotation in degrees (`0`, `90`, `180`, `270`; default `0`).
+- `FITNESS_SIMULATE=1`: Run the built-in 3D simulated studio without physical cameras.
+- `PORT`: Server port (default `8000`).
 
-### Dual-Camera Endpoints
-- `GET /video_feed` (and `/video_feed_front`): Front View MJPEG stream with MediaPipe Pose skeleton & numbered joint IDs.
-- `GET /video_feed_side`: Side View (Android IP Webcam) MJPEG stream with MediaPipe Pose skeleton & numbered joint IDs.
-- `WS /ws/telemetry` & `GET /api/telemetry`: Unified multi-view fused telemetry, camera connection state, and soft-voted AI predictions.
+### 3. Record & Retrain with New Clips
+Stop `app.py` first so the webcam is free, then run:
+```powershell
+.\.venv\Scripts\python.exe record_dataset.py
+.\.venv\Scripts\python.exe train_offline.py
+```
 
-### Offline Training with Your Own Dual-Camera Data
-1. **Record synchronized Front + Side samples directly** (stop `app.py` first so the webcam is free):
-   ```powershell
-   .\.venv\Scripts\python.exe record_dataset.py
-   ```
-   *(Or place labeled `.mp4` clips inside `data/videos/<Exercise>/`, pairing dual views as e.g. `set1_front.mp4` + `set1_side.mp4`.)*
-2. **Retrain the AI bundle with balanced real + synthetic data**:
-   ```powershell
-   .\.venv\Scripts\python.exe train_offline.py
-   ```
-   *(Use `--reset-base` at any time to revert to the pure synthetic base model.)*
+### Main Endpoints
+- `GET /` — Live web dashboard
+- `GET /video_feed` & `GET /video_feed_side` — Front & Side MJPEG streams with skeleton overlays
+- `WS /ws/telemetry` & `GET /api/telemetry` — Real-time JSON telemetry (plus `GET /events` SSE fallback)
