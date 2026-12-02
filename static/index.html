@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI &amp; Computer Vision Fitness Trainer and Pose Analyser</title>
+  <meta
+    name="description"
+    content="Real-time MediaPipe Pose skeletal tracking and scikit-learn biomechanical exercise classification, form scoring, and muscle load estimation."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@450;550;600;650;700;800;900&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- Cinematic Circular Iris Intro Overlay (closes into a circle, then opens into the app) -->
+  <div class="intro-stage" id="intro-stage" aria-hidden="true">
+    <svg class="iris-backdrop" id="iris-backdrop" preserveAspectRatio="none">
+      <defs>
+        <mask id="iris-open-mask">
+          <rect width="100%" height="100%" fill="white" />
+          <circle id="iris-open-circle" cx="50%" cy="50%" r="0" fill="black" />
+        </mask>
+      </defs>
+      <rect width="100%" height="100%" fill="#0b0f17" mask="url(#iris-open-mask)" />
+    </svg>
+    <div class="intro-splash" id="intro-splash">
+      <div class="intro-title-card">
+        <span class="intro-kicker">CV · BIOMECHANICS · AI</span>
+        <h2 class="intro-heading">AI &amp; Computer Vision Fitness Trainer</h2>
+        <p class="intro-tagline">Real-Time Dual-Camera Pose Analyser</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Width Top-Attached Slide-In / Slide-Out Live Form Coaching Banner (8s cooldown after hide) -->
+  <div class="form-cue-toast" id="form-cue-toast" role="status" aria-live="polite" aria-atomic="true">
+    <div class="form-cue-inner">
+      <span class="form-cue-prefix">Tip:</span>
+      <span class="form-cue-text" id="form-cue-text"></span>
+      <a
+        class="form-cue-link"
+        id="form-cue-link"
+        href="#"
+        target="_blank"
+        rel="noopener noreferrer"
+      >&#9654; Proper Form (YouTube)</a>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <header class="app-header">
+      <h1 class="app-title">AI &amp; Computer Vision Fitness Trainer</h1>
+      <div class="app-subtitle" id="connection-indicator">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="stream-meta-text">CV + ML PIPELINE ACTIVE</span>
+      </div>
+    </header>
+
+    <main class="workspace-grid">
+      <!-- Left Column: Live Front + Side Pose Streams (auto-adapts to Dual or Single mode) -->
+      <section class="card video-panel" id="video-panel" aria-label="Live Pose Skeleton Stream">
+        <div class="video-header">
+          <span class="card-label" id="video-panel-title">Live Pose &amp; Joint Index Stream</span>
+          <span class="video-meta" id="camera-fps-readout">MediaPipe Pose · -- FPS</span>
+        </div>
+        <div class="video-streams-grid" id="video-streams-grid">
+          <div class="video-stage" id="front-video-stage">
+            <span class="view-pill" id="front-view-pill">
+              <span class="pill-dot" id="front-pose-dot"></span>
+              FRONT · SYMMETRY / VALGUS
+            </span>
+            <img
+              id="live-video-feed"
+              class="live-stream-img"
+              src="/video_feed"
+              alt="Real-time front camera feed with skeleton overlay and numeric MediaPipe joint indices"
+            />
+          </div>
+          <div class="video-stage video-stage-side" id="side-video-stage">
+            <span class="view-pill" id="side-view-pill">
+              <span class="pill-dot" id="side-pose-dot"></span>
+              SIDE · SAGITTAL ANGLES
+            </span>
+            <img
+              id="side-video-feed"
+              class="live-stream-img"
+              alt="Real-time side camera IP Webcam feed with skeleton overlay and numeric MediaPipe joint indices"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- Middle Column: Pure Black Live vs. Optimal Skeleton + Completed Sets Summary Table -->
+      <section class="middle-column" aria-label="Skeleton Comparison and Completed Exercise Totals">
+        <article class="card skeleton-compare-panel" id="skeleton-compare-panel" aria-label="Live vs Optimal Skeleton Comparison">
+          <div class="video-header">
+            <span class="card-label">Live vs. Optimal Skeleton</span>
+            <span class="video-meta" id="skeleton-view-meta">Standby</span>
+          </div>
+
+          <div class="skeleton-stages-row">
+            <div class="skeleton-box">
+              <span class="skeleton-box-caption">Your Skeleton</span>
+              <div class="skeleton-canvas-wrap">
+                <canvas id="live-skeleton-canvas" class="skeleton-canvas" aria-label="Live detected user skeleton on black background"></canvas>
+              </div>
+            </div>
+            <div class="skeleton-box">
+              <span class="skeleton-box-caption is-optimal">Optimal Form</span>
+              <div class="skeleton-canvas-wrap">
+                <canvas id="optimal-skeleton-canvas" class="skeleton-canvas" aria-label="Optimal reference exercise skeleton on black background"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="similarity-footer" id="similarity-footer">
+            <div class="similarity-header-row">
+              <span class="card-label">Similarity Rate</span>
+              <div class="similarity-score-group">
+                <span class="form-status-label" id="similarity-status-badge">Waiting</span>
+                <span class="similarity-value" id="similarity-rate-value">N/A</span>
+              </div>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="similarity-progress-bar">
+              <div class="progress-fill" id="similarity-progress-fill"></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card session-table-card" id="session-table-card" aria-label="Completed Sets and Total Repetitions">
+          <div class="session-table-header">
+            <span class="card-label">Completed Exercises Total</span>
+            <span class="session-grand-total" id="session-grand-total">0 Reps</span>
+          </div>
+          <table class="session-table" id="session-totals-table">
+            <thead>
+              <tr>
+                <th>Exercise</th>
+                <th class="num-col">Sets</th>
+                <th class="num-col">Total Reps</th>
+              </tr>
+            </thead>
+            <tbody id="session-totals-tbody"></tbody>
+          </table>
+        </article>
+      </section>
+
+      <!-- Right Column: Cleanly Aligned Telemetry Cards -->
+      <section class="telemetry-column" id="telemetry-column" aria-label="Real-time Biomechanical Telemetry">
+        <!-- 1. Detected Exercise / State -->
+        <article class="card metric-card exercise-card" id="exercise-card">
+          <span class="card-label">Detected Exercise / State</span>
+          <div class="exercise-row">
+            <div class="exercise-title-group">
+              <img
+                class="exercise-card-icon is-relaxed"
+                id="detected-exercise-icon"
+                src="/static/icons/exercises/relaxed.png"
+                alt="Detected exercise icon"
+                width="34"
+                height="34"
+              />
+              <span class="exercise-value is-relaxed" id="detected-exercise">Relaxed</span>
+            </div>
+            <span class="confidence-tag" id="posture-regime-tag">Standing</span>
+          </div>
+        </article>
+
+        <!-- 2. Repetition Count -->
+        <article class="card metric-card reps-card" id="reps-card">
+          <span class="card-label">Repetition Count</span>
+          <div class="reps-row">
+            <span class="reps-value" id="rep-count">0</span>
+            <span class="stage-indicator" id="rep-stage">IDLE</span>
+          </div>
+        </article>
+
+        <!-- 3. AI Confidence + Form Accuracy Split Row -->
+        <div class="metrics-split-row">
+          <!-- 3a. AI Confidence (%) -->
+          <article class="card metric-card confidence-card" id="confidence-card">
+            <div class="form-header-row">
+              <span class="card-label">AI Confidence</span>
+              <span class="form-value" id="classifier-confidence">100%</span>
+            </div>
+            <div class="card-sub-row">
+              <span class="form-status-label tone-optimal" id="confidence-status-badge">High Certainty</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="confidence-progress-bar">
+              <div class="progress-fill" id="confidence-progress-fill"></div>
+            </div>
+          </article>
+
+          <!-- 3b. Form Accuracy (%) -->
+          <article class="card metric-card form-card" id="form-card">
+            <div class="form-header-row">
+              <span class="card-label">Form Accuracy</span>
+              <span class="form-value" id="form-accuracy-value">N/A</span>
+            </div>
+            <div class="card-sub-row">
+              <span class="form-status-label" id="form-quality-badge">Idle State</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="form-progress-bar">
+              <div class="progress-fill" id="form-progress-fill"></div>
+            </div>
+          </article>
+        </div>
+
+        <!-- 4. Estimated Target Muscle Load Chart -->
+        <article class="card muscle-card" id="muscle-card">
+          <div class="muscle-header-row">
+            <span class="card-label">Estimated Target Muscle Load</span>
+            <div class="muscle-legend">
+              <span class="legend-item"><span class="legend-swatch target"></span>Target</span>
+              <span class="legend-item"><span class="legend-swatch compensatory"></span>Compensatory</span>
+            </div>
+          </div>
+          <div class="muscle-bars-list" id="muscle-bars-container"></div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
